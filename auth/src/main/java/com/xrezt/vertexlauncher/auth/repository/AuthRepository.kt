@@ -1,215 +1,293 @@
 package com.xrezt.vertexlauncher.auth.repository
 
 import com.xrezt.vertexlauncher.auth.network.DeviceCodeResponse
+import com.xrezt.vertexlauncher.auth.network.MicrosoftAuthException
 import com.xrezt.vertexlauncher.auth.network.MicrosoftOAuthClient
+import com.xrezt.vertexlauncher.auth.network.MicrosoftTokenResponse
 import com.xrezt.vertexlauncher.auth.network.MinecraftAuthClient
+import com.xrezt.vertexlauncher.auth.network.MinecraftProfileClient
+import com.xrezt.vertexlauncher.auth.network.PkceSession
 import com.xrezt.vertexlauncher.auth.network.XboxLiveClient
 import com.xrezt.vertexlauncher.auth.storage.EncryptedAccountVault
+import com.xrezt.vertexlauncher.auth.storage.StoredAccountRecord
 import com.xrezt.vertexlauncher.core.logging.LogBus
+import com.xrezt.vertexlauncher.core.model.Account
 import com.xrezt.vertexlauncher.core.model.AccountType
-import com.xrezt.vertexlauncher.core.model.MinecraftAccount
+import com.xrezt.vertexlauncher.core.model.SkinVariant
 import com.xrezt.vertexlauncher.core.storage.SettingsRepository
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import java.io.File
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
-sealed interface DeviceLoginState {
-    data object Idle : DeviceLoginState
-    data class WaitingForUser(val userCode: String, val verificationUri: String) : DeviceLoginState
-    data class ExchangingTokens(val step: String) : DeviceLoginState
-    data class Success(val account: MinecraftAccount) : DeviceLoginState
-    data class Error(val message: String) : DeviceLoginState
-}
+data class LaunchCredentials(
+    val username: String,
+    val uuid: String,
+    val accessToken: String,
+    val userType: String,
+    val isDemo: Boolean
+)
 
 @Singleton
 class AuthRepository @Inject constructor(
+    private val oauthClient: MicrosoftOAuthClient,
+    private val xboxClient: XboxLiveClient,
+    private val mcAuthClient: MinecraftAuthClient,
+    private val profileClient: MinecraftProfileClient,
     private val vault: EncryptedAccountVault,
-    private val msClient: MicrosoftOAuthClient,
-    private val xblClient: XboxLiveClient,
-    private val mcClient: MinecraftAuthClient,
     private val settingsRepository: SettingsRepository,
     private val logBus: LogBus
 ) {
-    private val _accounts = MutableStateFlow<List<MinecraftAccount>>(vault.loadAccounts())
-    val accounts: StateFlow<List<MinecraftAccount>> = _accounts.asStateFlow()
+    val accounts: StateFlow<List<Account>> = vault.accounts
 
-    private val _loginState = MutableStateFlow<DeviceLoginState>(DeviceLoginState.Idle)
-    val loginState: StateFlow<DeviceLoginState> = _loginState.asStateFlow()
+    @Volatile
+    private var pendingPkceSession: PkceSession? = null
 
-    suspend fun getActiveAccount(): MinecraftAccount? {
-        val activeUuid = settingsRepository.current().activeAccountUuid
-        val list = _accounts.value
-        return list.firstOrNull { it.uuid == activeUuid } ?: list.firstOrNull()
+    fun activeAccount(): Account? = vault.getActiveRecord()?.account
+
+    fun setActiveAccount(accountId: String) {
+        vault.setActiveAccount(accountId)
     }
 
-    suspend fun selectAccount(uuid: String) {
-        settingsRepository.update { it.copy(activeAccountUuid = uuid) }
+    fun removeAccount(accountId: String) {
+        vault.removeAccount(accountId)
     }
 
-    suspend fun removeAccount(uuid: String) {
-        val updated = _accounts.value.filterNot { it.uuid == uuid }
-        persist(updated)
-        if (settingsRepository.current().activeAccountUuid == uuid) {
-            settingsRepository.update { it.copy(activeAccountUuid = updated.firstOrNull()?.uuid) }
+    fun ensureDemoAccount(): Account {
+        val existing = vault.getRecord("demo-account")?.account
+        if (existing != null) {
+            vault.setActiveAccount(existing.id)
+            return existing
         }
-    }
-
-    fun resetLoginState() {
-        _loginState.value = DeviceLoginState.Idle
-    }
-
-    suspend fun startAndCompleteMicrosoftDeviceLogin(): Result<MinecraftAccount> = runCatching {
-        logBus.info("Auth", "Requesting Microsoft OAuth device code...")
-        val deviceCode: DeviceCodeResponse = msClient.requestDeviceCode()
-        _loginState.value = DeviceLoginState.WaitingForUser(
-            userCode = deviceCode.userCode,
-            verificationUri = deviceCode.verificationUri
-        )
-
-        val deadline = System.currentTimeMillis() + (deviceCode.expiresIn * 1000L)
-        var intervalMs = (deviceCode.interval.coerceAtLeast(3)) * 1000L
-
-        var msAccessToken = ""
-        var msRefreshToken = ""
-
-        while (System.currentTimeMillis() < deadline) {
-            delay(intervalMs)
-            val tokenResp = msClient.pollDeviceCodeToken(deviceCode.deviceCode)
-            when (tokenResp.error) {
-                null -> {
-                    msAccessToken = tokenResp.accessToken
-                    msRefreshToken = tokenResp.refreshToken
-                    break
-                }
-                "authorization_pending" -> continue
-                "slow_down" -> {
-                    intervalMs += 2000L
-                    continue
-                }
-                else -> throw IllegalStateException(tokenResp.errorDescription ?: tokenResp.error)
-            }
-        }
-
-        if (msAccessToken.isBlank()) {
-            throw IllegalStateException("Microsoft sign-in timed out. Please try again.")
-        }
-
-        val account = exchangeMicrosoftTokenForAccount(msAccessToken, msRefreshToken)
-        upsertAndSelect(account)
-        _loginState.value = DeviceLoginState.Success(account)
-        account
-    }.onFailure { err ->
-        logBus.error("Auth", "Microsoft login failed: ${err.message}")
-        _loginState.value = DeviceLoginState.Error(err.message ?: "Authentication failed")
-    }
-
-    suspend fun ensureFreshAccount(account: MinecraftAccount): Result<MinecraftAccount> = runCatching {
-        if (account.accountType == AccountType.DEMO || !account.isTokenExpired) {
-            return@runCatching account
-        }
-        logBus.info("Auth", "Refreshing Microsoft session for ${account.username}...")
-        val refreshedMs = msClient.refreshAccessToken(account.refreshToken)
-        val refreshed = exchangeMicrosoftTokenForAccount(
-            msAccessToken = refreshedMs.accessToken,
-            msRefreshToken = refreshedMs.refreshToken.ifBlank { account.refreshToken }
-        )
-        upsertAndSelect(refreshed)
-        refreshed
-    }
-
-    suspend fun createDemoAccount(): MinecraftAccount {
-        val demo = MinecraftAccount(
-            uuid = "00000000000030008000000000000001",
-            username = "DemoPlayer",
-            accountType = AccountType.DEMO,
-            accessToken = "0",
-            refreshToken = "",
-            ownsMinecraft = false
-        )
-        upsertAndSelect(demo)
-        logBus.info("Auth", "Added official Demo mode profile (singleplayer demo only).")
+        val demo = Account.demoAccount().copy(isActive = true)
+        vault.saveRecord(StoredAccountRecord(account = demo), setActive = true)
         return demo
     }
 
-    suspend fun uploadSkin(account: MinecraftAccount, skinFile: File, slim: Boolean): Result<MinecraftAccount> =
-        runCatching {
-            val fresh = ensureFreshAccount(account).getOrThrow()
-            require(fresh.accountType == AccountType.MICROSOFT) { "Skin upload requires a Microsoft account." }
-            val profile = mcClient.uploadSkinFile(fresh.accessToken, skinFile, if (slim) "slim" else "classic")
-            val activeSkin = profile.skins.firstOrNull { it.state.equals("ACTIVE", true) }
-            val updated = fresh.copy(
-                skinUrl = activeSkin?.url ?: fresh.skinUrl,
-                skinVariant = activeSkin?.variant ?: fresh.skinVariant,
-                capes = profile.capes
+    suspend fun beginDeviceCodeLogin(): DeviceCodeResponse {
+        val clientId = settingsRepository.current().microsoftClientId
+        logBus.info("Auth", "Requesting Microsoft OAuth device code...")
+        return oauthClient.requestDeviceCode(clientId)
+    }
+
+    suspend fun completeDeviceCodeLogin(deviceCode: DeviceCodeResponse): Account {
+        val clientId = settingsRepository.current().microsoftClientId
+        val msTokens = oauthClient.pollDeviceCodeToken(clientId, deviceCode)
+        return finishMicrosoftChain(msTokens)
+    }
+
+    suspend fun startBrowserPkceLogin(): PkceSession {
+        val clientId = settingsRepository.current().microsoftClientId
+        val session = oauthClient.createBrowserPkceSession(clientId)
+        pendingPkceSession = session
+        return session
+    }
+
+    suspend fun completeBrowserPkceCallback(code: String, state: String?): Account {
+        val session = pendingPkceSession
+            ?: throw MicrosoftAuthException("No active browser sign-in session found.")
+        if (state != null && state != session.state) {
+            throw MicrosoftAuthException("OAuth state mismatch. Please retry sign-in.")
+        }
+        pendingPkceSession = null
+        val clientId = settingsRepository.current().microsoftClientId
+        val msTokens = oauthClient.exchangeAuthorizationCode(clientId, code, session.codeVerifier)
+        return finishMicrosoftChain(msTokens)
+    }
+
+    suspend fun ensureFreshLaunchCredentials(
+        accountId: String?,
+        requireOnlineMultiplayer: Boolean
+    ): LaunchCredentials {
+        val record = accountId?.let { vault.getRecord(it) } ?: vault.getActiveRecord()
+        if (record == null) {
+            if (requireOnlineMultiplayer) {
+                throw MicrosoftAuthException("Sign in with a Microsoft account that owns Minecraft: Java Edition to join online servers.")
+            }
+            val demo = ensureDemoAccount()
+            return LaunchCredentials(
+                username = demo.username,
+                uuid = demo.uuid,
+                accessToken = "0",
+                userType = "msa",
+                isDemo = true
             )
-            upsertAndSelect(updated)
-            updated
         }
 
-    suspend fun setActiveCape(account: MinecraftAccount, capeId: String?): Result<MinecraftAccount> =
-        runCatching {
-            val fresh = ensureFreshAccount(account).getOrThrow()
-            require(fresh.accountType == AccountType.MICROSOFT) { "Cape management requires a Microsoft account." }
-            val profile = mcClient.setActiveCape(fresh.accessToken, capeId)
-            val updated = fresh.copy(
-                capes = profile.capes,
-                activeCapeId = profile.capes.firstOrNull { it.state.equals("ACTIVE", true) }?.id
+        if (record.account.type == AccountType.DEMO) {
+            if (requireOnlineMultiplayer) {
+                throw MicrosoftAuthException("Demo accounts cannot join online-mode servers. Sign in with Microsoft.")
+            }
+            return LaunchCredentials(
+                username = record.account.username,
+                uuid = record.account.uuid,
+                accessToken = "0",
+                userType = "msa",
+                isDemo = true
             )
-            upsertAndSelect(updated)
-            updated
         }
 
-    private suspend fun exchangeMicrosoftTokenForAccount(
-        msAccessToken: String,
-        msRefreshToken: String
-    ): MinecraftAccount {
-        _loginState.value = DeviceLoginState.ExchangingTokens("Authenticating with Xbox Live & XSTS...")
-        val xsts = xblClient.authenticate(msAccessToken)
-
-        _loginState.value = DeviceLoginState.ExchangingTokens("Signing into Minecraft Services...")
-        val mcToken = mcClient.loginWithXbox(xsts)
-
-        _loginState.value = DeviceLoginState.ExchangingTokens("Verifying Minecraft: Java Edition ownership...")
-        val owns = mcClient.verifyGameOwnership(mcToken.accessToken)
-        if (!owns) {
-            throw IllegalStateException("This Microsoft account does not own Minecraft: Java Edition. Purchase it on minecraft.net or use Demo mode.")
+        val currentRecord = if (record.account.isTokenExpired || record.minecraftAccessToken.isNullOrBlank()) {
+            try {
+                refreshMicrosoftAccount(record)
+            } catch (ioEx: IOException) {
+                if (requireOnlineMultiplayer) {
+                    throw MicrosoftAuthException("Network unavailable to refresh Microsoft session token for multiplayer.", ioEx)
+                }
+                if (!record.account.ownsMinecraft) {
+                    throw MicrosoftAuthException("Ownership could not be verified offline. Connect to the internet to sign in.", ioEx)
+                }
+                logBus.warn("Auth", "Offline launch using verified account ${record.account.username}.")
+                record
+            }
+        } else {
+            record
         }
 
-        _loginState.value = DeviceLoginState.ExchangingTokens("Loading player profile & skin...")
-        val profile = mcClient.fetchProfile(mcToken.accessToken)
-        val activeSkin = profile.skins.firstOrNull { it.state.equals("ACTIVE", true) }
-        val activeCape = profile.capes.firstOrNull { it.state.equals("ACTIVE", true) }
+        val ownsGame = currentRecord.account.ownsMinecraft
+        if (requireOnlineMultiplayer && !ownsGame) {
+            throw MicrosoftAuthException("This Microsoft account does not own Minecraft: Java Edition. Online multiplayer requires ownership.")
+        }
 
-        logBus.info("Auth", "Signed in as ${profile.name} (${profile.id})")
-        return MinecraftAccount(
-            uuid = profile.id,
-            username = profile.name,
-            accountType = AccountType.MICROSOFT,
-            accessToken = mcToken.accessToken,
-            refreshToken = msRefreshToken,
-            xuid = xsts.userHash,
-            tokenExpiresAtEpochMs = System.currentTimeMillis() + (mcToken.expiresIn * 1000L),
-            ownsMinecraft = true,
-            skinUrl = activeSkin?.url,
-            skinVariant = activeSkin?.variant ?: "CLASSIC",
-            capes = profile.capes,
-            activeCapeId = activeCape?.id,
-            lastRefreshedEpochMs = System.currentTimeMillis()
+        return LaunchCredentials(
+            username = currentRecord.account.username,
+            uuid = currentRecord.account.uuid,
+            accessToken = currentRecord.minecraftAccessToken.orEmpty().ifBlank { "0" },
+            userType = "msa",
+            isDemo = !ownsGame
         )
     }
 
-    private suspend fun upsertAndSelect(account: MinecraftAccount) {
-        val list = _accounts.value.filterNot { it.uuid == account.uuid } + account
-        persist(list)
-        settingsRepository.update { it.copy(activeAccountUuid = account.uuid) }
+    suspend fun refreshActiveProfile(): Account {
+        val record = vault.getActiveRecord()
+            ?: throw MicrosoftAuthException("No active account selected.")
+        if (record.account.type != AccountType.MICROSOFT) return record.account
+        val fresh = if (record.account.isTokenExpired || record.minecraftAccessToken.isNullOrBlank()) {
+            refreshMicrosoftAccount(record)
+        } else {
+            record
+        }
+        val token = fresh.minecraftAccessToken
+            ?: throw MicrosoftAuthException("Missing Minecraft session token.")
+        val profile = profileClient.fetchProfile(token)
+            ?: throw MicrosoftAuthException("No Minecraft: Java Edition profile found on this account.")
+        val updatedAccount = fresh.account.copy(
+            username = profile.username,
+            uuid = profile.uuid,
+            skinUrl = profile.skinUrl,
+            skinVariant = profile.skinVariant,
+            capes = profile.capes,
+            activeCapeId = profile.activeCapeId
+        )
+        vault.saveRecord(fresh.copy(account = updatedAccount), setActive = true)
+        return updatedAccount
     }
 
-    private fun persist(list: List<MinecraftAccount>) {
-        vault.saveAccounts(list)
-        _accounts.value = list
+    suspend fun uploadSkin(pngBytes: ByteArray, variant: SkinVariant): Account {
+        val record = requireFreshMicrosoftRecord()
+        val profile = profileClient.uploadSkin(record.minecraftAccessToken!!, pngBytes, variant)
+        val updated = record.account.copy(
+            skinUrl = profile.skinUrl,
+            skinVariant = profile.skinVariant,
+            capes = profile.capes,
+            activeCapeId = profile.activeCapeId
+        )
+        vault.saveRecord(record.copy(account = updated), setActive = true)
+        return updated
+    }
+
+    suspend fun resetSkin(): Account {
+        val record = requireFreshMicrosoftRecord()
+        val profile = profileClient.resetSkin(record.minecraftAccessToken!!)
+            ?: return record.account
+        val updated = record.account.copy(
+            skinUrl = profile.skinUrl,
+            skinVariant = profile.skinVariant
+        )
+        vault.saveRecord(record.copy(account = updated), setActive = true)
+        return updated
+    }
+
+    suspend fun setActiveCape(capeId: String?): Account {
+        val record = requireFreshMicrosoftRecord()
+        val profile = if (capeId == null) {
+            profileClient.hideCape(record.minecraftAccessToken!!)
+        } else {
+            profileClient.setActiveCape(record.minecraftAccessToken!!, capeId)
+        } ?: return record.account
+        val updated = record.account.copy(
+            capes = profile.capes,
+            activeCapeId = profile.activeCapeId
+        )
+        vault.saveRecord(record.copy(account = updated), setActive = true)
+        return updated
+    }
+
+    private suspend fun requireFreshMicrosoftRecord(): StoredAccountRecord {
+        val record = vault.getActiveRecord()
+            ?: throw MicrosoftAuthException("Sign in with Microsoft first.")
+        if (record.account.type != AccountType.MICROSOFT) {
+            throw MicrosoftAuthException("Skin and cape changes require a Microsoft account.")
+        }
+        return if (record.account.isTokenExpired || record.minecraftAccessToken.isNullOrBlank()) {
+            refreshMicrosoftAccount(record)
+        } else {
+            record
+        }
+    }
+
+    private suspend fun refreshMicrosoftAccount(record: StoredAccountRecord): StoredAccountRecord {
+        val refreshToken = record.microsoftRefreshToken
+            ?: throw MicrosoftAuthException("Session expired and no refresh token is available. Please sign in again.")
+        val clientId = settingsRepository.current().microsoftClientId
+        logBus.info("Auth", "Refreshing Microsoft session for ${record.account.username}...")
+        val msTokens = oauthClient.refreshAccessToken(clientId, refreshToken)
+        val updatedAccount = finishMicrosoftChain(
+            msTokens = msTokens,
+            fallbackRefreshToken = refreshToken
+        )
+        return vault.getRecord(updatedAccount.id)
+            ?: throw MicrosoftAuthException("Failed to read refreshed account record.")
+    }
+
+    private suspend fun finishMicrosoftChain(
+        msTokens: MicrosoftTokenResponse,
+        fallbackRefreshToken: String? = null
+    ): Account {
+        logBus.info("Auth", "Authenticating with Xbox Live...")
+        val xbl = xboxClient.authenticateXboxLive(msTokens.accessToken)
+        logBus.info("Auth", "Authorizing XSTS token for Minecraft Services...")
+        val xsts = xboxClient.authorizeXsts(xbl.token)
+        logBus.info("Auth", "Exchanging XSTS token for Minecraft access token...")
+        val mcSession = mcAuthClient.loginWithXbox(xsts.userHash, xsts.token)
+        val ownsEntitled = mcAuthClient.verifyGameOwnership(mcSession.accessToken)
+        val profile = profileClient.fetchProfile(mcSession.accessToken)
+        val ownsMinecraft = ownsEntitled || profile != null
+
+        val account = Account(
+            id = profile?.uuid ?: "msa-${xsts.userHash}",
+            username = profile?.username ?: "DemoPlayer",
+            uuid = profile?.uuid ?: "00000000000000000000000000000000",
+            type = AccountType.MICROSOFT,
+            ownsMinecraft = ownsMinecraft,
+            skinUrl = profile?.skinUrl,
+            skinVariant = profile?.skinVariant ?: SkinVariant.CLASSIC,
+            capes = profile?.capes ?: emptyList(),
+            activeCapeId = profile?.activeCapeId,
+            accessTokenExpiresAtEpochMs = System.currentTimeMillis() + (mcSession.expiresInSeconds * 1000L),
+            isActive = true
+        )
+
+        vault.saveRecord(
+            StoredAccountRecord(
+                account = account,
+                microsoftRefreshToken = msTokens.refreshToken ?: fallbackRefreshToken,
+                microsoftAccessToken = msTokens.accessToken,
+                minecraftAccessToken = mcSession.accessToken
+            ),
+            setActive = true
+        )
+        logBus.info("Auth", "Signed in as ${account.username} (ownsMinecraft=$ownsMinecraft)")
+        return account
     }
 }

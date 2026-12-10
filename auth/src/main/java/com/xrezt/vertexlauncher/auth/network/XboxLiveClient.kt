@@ -13,6 +13,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import javax.inject.Inject
 import javax.inject.Singleton
 
+data class XboxTokenResult(
+    val token: String,
+    val userHash: String
+)
+
 @Serializable
 private data class XblAuthRequest(
     @SerialName("Properties") val properties: XblAuthProperties,
@@ -41,26 +46,25 @@ private data class XstsAuthProperties(
 )
 
 @Serializable
-private data class XboxTokenResponse(
-    @SerialName("Token") val token: String = "",
-    @SerialName("DisplayClaims") val displayClaims: DisplayClaims = DisplayClaims(),
-    @SerialName("XErr") val xErr: Long? = null,
-    @SerialName("Message") val message: String? = null
+private data class XboxAuthResponse(
+    @SerialName("Token") val token: String,
+    @SerialName("DisplayClaims") val displayClaims: XboxDisplayClaims
 )
 
 @Serializable
-private data class DisplayClaims(
-    val xui: List<XuiClaim> = emptyList()
+private data class XboxDisplayClaims(
+    @SerialName("xui") val xui: List<XboxXuiClaim>
 )
 
 @Serializable
-private data class XuiClaim(
-    val uhs: String = ""
+private data class XboxXuiClaim(
+    @SerialName("uhs") val uhs: String
 )
 
-data class XstsSession(
-    val xstsToken: String,
-    val userHash: String
+@Serializable
+private data class XstsErrorResponse(
+    @SerialName("XErr") val xErr: Long = 0L,
+    @SerialName("Message") val message: String = ""
 )
 
 @Singleton
@@ -68,54 +72,59 @@ class XboxLiveClient @Inject constructor(
     private val httpClient: OkHttpClient,
     private val json: Json
 ) {
-    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun authenticate(microsoftAccessToken: String): XstsSession = withContext(Dispatchers.IO) {
-        val xblPayload = XblAuthRequest(
-            properties = XblAuthProperties(rpsTicket = "d=$microsoftAccessToken")
-        )
-        val xblReq = Request.Builder()
-            .url("https://user.auth.xboxlive.com/user/authenticate")
-            .header("Accept", "application/json")
-            .post(json.encodeToString(xblPayload).toRequestBody(jsonMedia))
-            .build()
+    suspend fun authenticateXboxLive(microsoftAccessToken: String): XboxTokenResult =
+        withContext(Dispatchers.IO) {
+            val payload = XblAuthRequest(
+                properties = XblAuthProperties(rpsTicket = "d=$microsoftAccessToken")
+            )
+            val request = Request.Builder()
+                .url("https://user.auth.xboxlive.com/user/authenticate")
+                .header("Accept", "application/json")
+                .post(json.encodeToString(payload).toRequestBody(jsonMediaType))
+                .build()
 
-        val xblResp = httpClient.newCall(xblReq).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("Xbox Live auth failed (${resp.code}): $raw")
-            }
-            json.decodeFromString<XboxTokenResponse>(raw)
-        }
-
-        val xstsPayload = XstsAuthRequest(
-            properties = XstsAuthProperties(userTokens = listOf(xblResp.token))
-        )
-        val xstsReq = Request.Builder()
-            .url("https://xsts.auth.xboxlive.com/xsts/authorize")
-            .header("Accept", "application/json")
-            .post(json.encodeToString(xstsPayload).toRequestBody(jsonMedia))
-            .build()
-
-        val xstsResp = httpClient.newCall(xstsReq).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            val parsed = runCatching { json.decodeFromString<XboxTokenResponse>(raw) }.getOrNull()
-            if (!resp.isSuccessful || parsed == null) {
-                val friendly = when (parsed?.xErr) {
-                    2148916233L -> "This Microsoft account has no Xbox profile. Sign into xbox.com once to create a gamertag."
-                    2148916235L -> "Xbox Live is unavailable in this region."
-                    2148916238L -> "Child accounts must be added to a Microsoft Family group with multiplayer permissions."
-                    else -> parsed?.message ?: "XSTS authorization failed (${resp.code})"
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw MicrosoftAuthException("Xbox Live authentication failed (${response.code}): $body")
                 }
-                throw IllegalStateException(friendly)
+                val parsed = json.decodeFromString<XboxAuthResponse>(body)
+                val uhs = parsed.displayClaims.xui.firstOrNull()?.uhs
+                    ?: throw MicrosoftAuthException("Xbox Live response missing user hash (uhs).")
+                XboxTokenResult(token = parsed.token, userHash = uhs)
             }
-            parsed
         }
 
-        val uhs = xstsResp.displayClaims.xui.firstOrNull()?.uhs
-            ?: xblResp.displayClaims.xui.firstOrNull()?.uhs
-            ?: throw IllegalStateException("Missing Xbox user hash (uhs).")
+    suspend fun authorizeXsts(xblToken: String): XboxTokenResult =
+        withContext(Dispatchers.IO) {
+            val payload = XstsAuthRequest(
+                properties = XstsAuthProperties(userTokens = listOf(xblToken))
+            )
+            val request = Request.Builder()
+                .url("https://xsts.auth.xboxlive.com/xsts/authorize")
+                .header("Accept", "application/json")
+                .post(json.encodeToString(payload).toRequestBody(jsonMediaType))
+                .build()
 
-        XstsSession(xstsToken = xstsResp.token, userHash = uhs)
-    }
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val xErr = runCatching { json.decodeFromString<XstsErrorResponse>(body) }.getOrNull()?.xErr
+                    val friendlyMessage = when (xErr) {
+                        2148916233L -> "This Microsoft account does not have an Xbox profile. Sign in at xbox.com once to create a Gamertag."
+                        2148916235L -> "Xbox Live is not available in your account's region."
+                        2148916236L, 2148916237L -> "This account requires adult age verification on xbox.com."
+                        2148916238L -> "Child accounts must be added to a Microsoft Family group before signing in."
+                        else -> "XSTS authorization failed (${response.code}): $body"
+                    }
+                    throw MicrosoftAuthException(friendlyMessage)
+                }
+                val parsed = json.decodeFromString<XboxAuthResponse>(body)
+                val uhs = parsed.displayClaims.xui.firstOrNull()?.uhs
+                    ?: throw MicrosoftAuthException("XSTS response missing user hash (uhs).")
+                XboxTokenResult(token = parsed.token, userHash = uhs)
+            }
+        }
 }

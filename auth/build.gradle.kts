@@ -26,14 +26,10 @@ android {
 }
 
 dependencies {
-    implementation(project(":core"))
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.browser)
+    api(project(":core"))
     implementation(libs.androidx.security.crypto)
-    implementation(libs.kotlinx.coroutines.core)
-    implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.kotlinx.serialization.json)
-    implementation(libs.okhttp)
+    implementation(libs.androidx.browser)
+
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
 
