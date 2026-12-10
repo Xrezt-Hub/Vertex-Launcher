@@ -3,33 +3,18 @@ package com.xrezt.vertexlauncher.core.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class CpuAbi(val abiName: String, val jvmArchDir: String) {
-    ARM64_V8A("arm64-v8a", "aarch64"),
-    ARMEABI_V7A("armeabi-v7a", "arm"),
-    X86_64("x86_64", "amd64");
-
-    companion object {
-        fun detect(supportedAbis: Array<String>): CpuAbi {
-            for (abi in supportedAbis) {
-                entries.firstOrNull { it.abiName.equals(abi, ignoreCase = true) }?.let { return it }
-            }
-            return ARM64_V8A
-        }
-    }
-}
-
-@Serializable
-enum class JavaMajorVersion(
+enum class JavaRuntimeVersion(
     val major: Int,
     val displayName: String,
-    val folderName: String
+    val dirName: String,
+    val minMcNote: String
 ) {
-    JAVA_8(8, "Java 8 (Legacy 1.7–1.16.5)", "jre8"),
-    JAVA_17(17, "Java 17 (1.17–1.20.4)", "jre17"),
-    JAVA_21(21, "Java 21 (1.20.5–1.21+)", "jre21");
+    JAVA_8(8, "OpenJDK 8 (Temurin)", "jre8", "Minecraft 1.16.5 and older"),
+    JAVA_17(17, "OpenJDK 17 (Temurin)", "jre17", "Minecraft 1.17 – 1.20.4"),
+    JAVA_21(21, "OpenJDK 21 (Temurin)", "jre21", "Minecraft 1.20.5 – 1.21.x+");
 
     companion object {
-        fun fromMajor(major: Int): JavaMajorVersion = when {
+        fun forMajor(major: Int): JavaRuntimeVersion = when {
             major <= 8 -> JAVA_8
             major <= 17 -> JAVA_17
             else -> JAVA_21
@@ -38,11 +23,10 @@ enum class JavaMajorVersion(
 }
 
 @Serializable
-data class JavaRuntimeSpec(
-    val version: JavaMajorVersion,
-    val abi: CpuAbi,
-    val downloadUrl: String,
-    val sha1: String,
-    val installedPath: String? = null,
-    val isInstalled: Boolean = false
+data class JavaRuntimeStatus(
+    val version: JavaRuntimeVersion,
+    val installed: Boolean,
+    val abi: String,
+    val path: String,
+    val sizeBytes: Long = 0L
 )

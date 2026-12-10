@@ -1,61 +1,52 @@
 package com.xrezt.vertexlauncher.core.logging
 
 data class CrashDiagnosis(
-    val exitCode: Int,
     val title: String,
-    val summary: String,
-    val suggestion: String
+    val cause: String,
+    val recommendation: String
 )
 
 object CrashAnalyzer {
-    fun analyze(exitCode: Int, logLines: List<String>): CrashDiagnosis {
-        val joined = logLines.takeLast(250).joinToString("\n")
+    fun analyze(logs: List<LogEntry>, exitCode: Int?): CrashDiagnosis? {
+        if (exitCode == 0 || (exitCode == null && logs.none { it.level == LogLevel.ERROR })) {
+            return null
+        }
+        val text = logs.joinToString("\n") { it.message }
         return when {
-            joined.contains("OutOfMemoryError", ignoreCase = true) || exitCode == 137 -> CrashDiagnosis(
-                exitCode = exitCode,
+            text.contains("OutOfMemoryError", ignoreCase = true) || exitCode == 137 -> CrashDiagnosis(
                 title = "Out of Memory",
-                summary = "The JVM or Android LMKD ran out of available memory.",
-                suggestion = "Lower RAM allocation in Settings to stay within 60% of total device RAM, or reduce render distance."
+                cause = "The JVM exhausted its heap or Android LMK terminated the game process.",
+                recommendation = "Adjust RAM allocation in Settings (stay under 60% of device RAM) or reduce render distance."
             )
-            joined.contains("UnsupportedClassVersionError", ignoreCase = true) -> CrashDiagnosis(
-                exitCode = exitCode,
-                title = "Java Version Mismatch",
-                summary = "This Minecraft version or mod requires a newer Java runtime.",
-                suggestion = "Switch the instance runtime to Java 21 for 1.20.5+ or Java 17 for 1.17–1.20.4."
+            text.contains("UnsupportedClassVersionError", ignoreCase = true) -> CrashDiagnosis(
+                title = "Incompatible Java Runtime",
+                cause = "The selected Minecraft version or mod requires a newer Java bytecode level.",
+                recommendation = "Switch runtime to Java 21 for MC 1.20.5+ or Java 17 for MC 1.17–1.20.4."
             )
-            joined.contains("GLFW", ignoreCase = true) && joined.contains("UnsatisfiedLinkError", ignoreCase = true) -> CrashDiagnosis(
-                exitCode = exitCode,
-                title = "Native Bridge Library Error",
-                summary = "LWJGL could not resolve a native GLFW symbol.",
-                suggestion = "Verify libvertex_glfw.so is packaged for your device ABI and switch renderer to GL4ES."
+            text.contains("GLFW_API_UNAVAILABLE", ignoreCase = true) ||
+                text.contains("OpenGL", ignoreCase = true) && text.contains("error", ignoreCase = true) -> CrashDiagnosis(
+                title = "Graphics / OpenGL Context Failure",
+                cause = "The active renderer backend failed to create a compatible OpenGL context.",
+                recommendation = "Switch Renderer in Settings (try MobileGlues for 1.21.x or GL4ES for older versions)."
             )
-            joined.contains("GL_INVALID_OPERATION", ignoreCase = true) ||
-                joined.contains("EGL_BAD", ignoreCase = true) ||
-                joined.contains("Vulkan", ignoreCase = true) && joined.contains("failed", ignoreCase = true) -> CrashDiagnosis(
-                exitCode = exitCode,
-                title = "Graphics Renderer Failure",
-                summary = "The selected OpenGL/Vulkan translation backend rejected a graphics call.",
-                suggestion = "Switch renderer in Settings (try GL4ES for broad compatibility or MobileGlues for 1.21+)."
+            text.contains("MixinApplyError", ignoreCase = true) ||
+                text.contains("ModResolutionException", ignoreCase = true) -> CrashDiagnosis(
+                title = "Mod Conflict or Missing Dependency",
+                cause = "One or more installed mods failed dependency resolution or Mixin injection.",
+                recommendation = "Disable recently added mods in the Mod Manager and verify matching Minecraft/loader versions."
             )
-            joined.contains("ModResolutionException", ignoreCase = true) ||
-                joined.contains("Incompatible mod set", ignoreCase = true) -> CrashDiagnosis(
-                exitCode = exitCode,
-                title = "Mod Dependency Conflict",
-                summary = "One or more installed mods are incompatible with this loader or Minecraft version.",
-                suggestion = "Open the Mod Manager to disable recently added mods or install missing dependencies."
+            text.contains("Invalid session", ignoreCase = true) ||
+                text.contains("401", ignoreCase = true) -> CrashDiagnosis(
+                title = "Authentication Session Expired",
+                cause = "Minecraft multiplayer session token is expired or invalid.",
+                recommendation = "Open Accounts and refresh your Microsoft sign-in before joining online servers."
             )
-            exitCode == 139 || exitCode == -11 -> CrashDiagnosis(
-                exitCode = exitCode,
-                title = "Native Segmentation Fault (SIGSEGV)",
-                summary = "A native graphics driver or JNI library encountered an invalid memory access.",
-                suggestion = "Switch renderer backend and disable experimental shader packs."
+            exitCode != null && exitCode != 0 -> CrashDiagnosis(
+                title = "Game Process Exited (Code $exitCode)",
+                cause = "The JVM or native bridge terminated unexpectedly.",
+                recommendation = "Inspect the error lines below or share the log file for deeper debugging."
             )
-            else -> CrashDiagnosis(
-                exitCode = exitCode,
-                title = "Unexpected Game Exit (Code $exitCode)",
-                summary = "Minecraft terminated unexpectedly. Inspect the tail of latest.log for details.",
-                suggestion = "Share the crash log from the Logs screen or retry with Vanilla + GL4ES."
-            )
+            else -> null
         }
     }
 }

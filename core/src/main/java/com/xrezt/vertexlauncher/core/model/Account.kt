@@ -9,22 +9,19 @@ enum class AccountType {
 }
 
 @Serializable
-enum class SkinVariant(val apiValue: String) {
-    CLASSIC("classic"),
-    SLIM("slim");
-
-    companion object {
-        fun fromApi(value: String?): SkinVariant =
-            if (value.equals("slim", ignoreCase = true)) SLIM else CLASSIC
-    }
-}
-
-@Serializable
-data class MinecraftCape(
+data class CapeInfo(
     val id: String,
     val state: String,
     val url: String,
     val alias: String
+)
+
+@Serializable
+data class SkinInfo(
+    val id: String,
+    val state: String,
+    val url: String,
+    val variant: String = "CLASSIC"
 )
 
 @Serializable
@@ -34,22 +31,21 @@ data class MinecraftAccount(
     val accountType: AccountType,
     val accessToken: String,
     val refreshToken: String,
-    val expiresAtEpochMillis: Long,
-    val ownsJavaEdition: Boolean,
-    val isMicrosoftOnlineToken: Boolean = true,
+    val xuid: String = "",
+    val tokenExpiresAtEpochMs: Long = 0L,
+    val ownsMinecraft: Boolean = false,
     val skinUrl: String? = null,
-    val skinVariant: SkinVariant = SkinVariant.CLASSIC,
-    val capes: List<MinecraftCape> = emptyList(),
+    val skinVariant: String = "CLASSIC",
+    val capes: List<CapeInfo> = emptyList(),
     val activeCapeId: String? = null,
-    val isSelected: Boolean = false
+    val lastRefreshedEpochMs: Long = System.currentTimeMillis()
 ) {
     val isTokenExpired: Boolean
-        get() = System.currentTimeMillis() >= (expiresAtEpochMillis - 120_000L)
+        get() = accountType == AccountType.MICROSOFT &&
+            System.currentTimeMillis() >= (tokenExpiresAtEpochMs - 120_000L)
 
     val formattedUuid: String
-        get() {
-            val raw = uuid.replace("-", "")
-            if (raw.length != 32) return uuid
-            return "${raw.substring(0, 8)}-${raw.substring(8, 12)}-${raw.substring(12, 16)}-${raw.substring(16, 20)}-${raw.substring(20)}"
-        }
+        get() = if (uuid.length == 32) {
+            "${uuid.substring(0, 8)}-${uuid.substring(8, 12)}-${uuid.substring(12, 16)}-${uuid.substring(16, 20)}-${uuid.substring(20)}"
+        } else uuid
 }

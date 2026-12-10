@@ -9,7 +9,7 @@ enum class ContentSource(val displayName: String) {
 }
 
 @Serializable
-enum class ContentType(val displayName: String, val folderName: String, val modrinthType: String, val curseForgeClassId: Int) {
+enum class ContentType(val displayName: String, val folderName: String, val modrinthFacet: String, val curseForgeClassId: Int) {
     MOD("Mods", "mods", "mod", 6),
     RESOURCE_PACK("Resource Packs", "resourcepacks", "resourcepack", 12),
     SHADER_PACK("Shader Packs", "shaderpacks", "shader", 6552)
@@ -27,39 +27,40 @@ data class RemoteContentProject(
     val source: ContentSource,
     val contentType: ContentType,
     val supportedVersions: List<String> = emptyList(),
-    val supportedLoaders: List<String> = emptyList()
+    val loaders: List<String> = emptyList()
 )
 
 @Serializable
 data class ContentDependency(
     val projectId: String,
-    val versionId: String? = null,
-    val required: Boolean = true
+    val versionId: String?,
+    val required: Boolean
 )
 
 @Serializable
 data class RemoteContentVersion(
     val id: String,
     val projectId: String,
+    val name: String,
     val versionNumber: String,
-    val fileName: String,
-    val downloadUrl: String,
-    val sha1: String?,
-    val fileSizeBytes: Long,
     val gameVersions: List<String>,
     val loaders: List<String>,
+    val downloadUrl: String,
+    val fileName: String,
+    val sha1: String?,
+    val fileSizeBytes: Long,
     val dependencies: List<ContentDependency> = emptyList()
 )
 
 @Serializable
-data class InstalledModFile(
+data class InstalledModItem(
     val fileName: String,
     val filePath: String,
-    val contentType: ContentType,
+    val displayName: String,
     val enabled: Boolean,
     val sizeBytes: Long,
-    val lastModified: Long,
-    val trackedProjectId: String? = null,
-    val trackedVersionId: String? = null,
-    val trackedSource: ContentSource? = null
+    val contentType: ContentType,
+    val projectId: String? = null,
+    val installedVersionId: String? = null,
+    val source: ContentSource? = null
 )

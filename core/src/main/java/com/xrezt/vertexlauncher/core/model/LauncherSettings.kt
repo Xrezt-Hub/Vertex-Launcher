@@ -5,18 +5,16 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class LauncherSettings(
     val ramAllocationMb: Int = 2048,
-    val defaultRenderer: RendererBackend = RendererBackend.GL4ES,
-    val customJvmArgs: String = "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50 -XX:G1HeapRegionSize=32M",
-    val resolutionScalePercent: Int = 100,
+    val jvmArguments: String = "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40",
+    val resolutionScale: Float = 0.85f,
     val showFpsOverlay: Boolean = true,
-    val accentColorArgb: Long = 0xFF38BDF8L,
+    val rendererBackend: RendererBackend = RendererBackend.MOBILE_GLUES,
     val darkTheme: Boolean = true,
+    val accentColorHex: Long = 0xFF38BDF8,
     val gyroAimEnabled: Boolean = false,
     val gyroSensitivity: Float = 1.0f,
     val mouseSensitivity: Float = 1.0f,
-    val touchControlOpacity: Float = 0.72f,
+    val activeAccountUuid: String? = null,
     val selectedInstanceId: String? = null,
-    val curseForgeApiKey: String = "",
-    val offlinePlayForOwners: Boolean = false,
-    val enableSustainedPerformance: Boolean = true
+    val curseForgeApiKey: String = ""
 )

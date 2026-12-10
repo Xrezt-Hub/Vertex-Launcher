@@ -8,11 +8,8 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ServerDao {
-    @Query("SELECT * FROM servers ORDER BY sortOrder ASC, name ASC")
+    @Query("SELECT * FROM servers ORDER BY addedEpochMs ASC")
     fun observeAll(): Flow<List<ServerEntity>>
-
-    @Query("SELECT * FROM servers ORDER BY sortOrder ASC, name ASC")
-    suspend fun getAll(): List<ServerEntity>
 
     @Query("SELECT * FROM servers WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): ServerEntity?

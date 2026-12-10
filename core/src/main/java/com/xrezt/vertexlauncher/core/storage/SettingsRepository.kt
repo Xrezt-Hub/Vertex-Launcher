@@ -27,81 +27,76 @@ class SettingsRepository @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
     private object Keys {
-        val RAM_MB = intPreferencesKey("ram_allocation_mb")
-        val RENDERER = stringPreferencesKey("default_renderer")
-        val JVM_ARGS = stringPreferencesKey("custom_jvm_args")
-        val RES_SCALE = intPreferencesKey("resolution_scale_percent")
-        val SHOW_FPS = booleanPreferencesKey("show_fps_overlay")
-        val ACCENT_COLOR = longPreferencesKey("accent_color_argb")
+        val RAM_MB = intPreferencesKey("ram_mb")
+        val JVM_ARGS = stringPreferencesKey("jvm_args")
+        val RESOLUTION_SCALE = floatPreferencesKey("resolution_scale")
+        val SHOW_FPS = booleanPreferencesKey("show_fps")
+        val RENDERER = stringPreferencesKey("renderer")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
-        val GYRO_ENABLED = booleanPreferencesKey("gyro_aim_enabled")
-        val GYRO_SENS = floatPreferencesKey("gyro_sensitivity")
-        val MOUSE_SENS = floatPreferencesKey("mouse_sensitivity")
-        val TOUCH_OPACITY = floatPreferencesKey("touch_control_opacity")
-        val SELECTED_INSTANCE = stringPreferencesKey("selected_instance_id")
-        val CF_API_KEY = stringPreferencesKey("curseforge_api_key")
-        val OFFLINE_OWNERS = booleanPreferencesKey("offline_play_for_owners")
-        val SUSTAINED_PERF = booleanPreferencesKey("sustained_performance")
+        val ACCENT_COLOR = longPreferencesKey("accent_color")
+        val GYRO_ENABLED = booleanPreferencesKey("gyro_enabled")
+        val GYRO_SENSITIVITY = floatPreferencesKey("gyro_sensitivity")
+        val MOUSE_SENSITIVITY = floatPreferencesKey("mouse_sensitivity")
+        val ACTIVE_ACCOUNT_UUID = stringPreferencesKey("active_account_uuid")
+        val SELECTED_INSTANCE_ID = stringPreferencesKey("selected_instance_id")
+        val CURSEFORGE_KEY = stringPreferencesKey("curseforge_api_key")
     }
 
-    val deviceTotalRamMb: Int by lazy {
+    val deviceMemoryInfoMb: Pair<Int, Int> by lazy {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val memInfo = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(memInfo)
-        (memInfo.totalMem / (1024L * 1024L)).toInt().coerceAtLeast(1024)
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        val totalMb = (mi.totalMem / (1024L * 1024L)).toInt().coerceAtLeast(2048)
+        val safeMaxMb = ((totalMb * 0.65).toInt() / 128) * 128
+        totalMb to safeMaxMb.coerceIn(1024, 8192)
     }
 
-    val safeMaxRamMb: Int
-        get() = ((deviceTotalRamMb * 0.65f).toInt() / 128 * 128).coerceIn(768, 8192)
-
-    val recommendedRamMb: Int
-        get() = ((deviceTotalRamMb * 0.35f).toInt() / 128 * 128).coerceIn(1024, safeMaxRamMb)
-
-    val settingsFlow: Flow<LauncherSettings> = context.settingsDataStore.data.map { prefs ->
-        val default = LauncherSettings(ramAllocationMb = recommendedRamMb)
+    val settings: Flow<LauncherSettings> = context.settingsDataStore.data.map { prefs ->
+        val defaultRam = (deviceMemoryInfoMb.second / 2).coerceIn(1024, 3072)
         LauncherSettings(
-            ramAllocationMb = (prefs[Keys.RAM_MB] ?: default.ramAllocationMb).coerceIn(512, safeMaxRamMb),
-            defaultRenderer = RendererBackend.fromId(prefs[Keys.RENDERER]),
-            customJvmArgs = prefs[Keys.JVM_ARGS] ?: default.customJvmArgs,
-            resolutionScalePercent = (prefs[Keys.RES_SCALE] ?: default.resolutionScalePercent).coerceIn(50, 100),
-            showFpsOverlay = prefs[Keys.SHOW_FPS] ?: default.showFpsOverlay,
-            accentColorArgb = prefs[Keys.ACCENT_COLOR] ?: default.accentColorArgb,
-            darkTheme = prefs[Keys.DARK_THEME] ?: default.darkTheme,
-            gyroAimEnabled = prefs[Keys.GYRO_ENABLED] ?: default.gyroAimEnabled,
-            gyroSensitivity = (prefs[Keys.GYRO_SENS] ?: default.gyroSensitivity).coerceIn(0.2f, 3.0f),
-            mouseSensitivity = (prefs[Keys.MOUSE_SENS] ?: default.mouseSensitivity).coerceIn(0.2f, 3.0f),
-            touchControlOpacity = (prefs[Keys.TOUCH_OPACITY] ?: default.touchControlOpacity).coerceIn(0.2f, 1.0f),
-            selectedInstanceId = prefs[Keys.SELECTED_INSTANCE],
-            curseForgeApiKey = prefs[Keys.CF_API_KEY] ?: "",
-            offlinePlayForOwners = prefs[Keys.OFFLINE_OWNERS] ?: false,
-            enableSustainedPerformance = prefs[Keys.SUSTAINED_PERF] ?: true
+            ramAllocationMb = prefs[Keys.RAM_MB] ?: defaultRam,
+            jvmArguments = prefs[Keys.JVM_ARGS] ?: LauncherSettings().jvmArguments,
+            resolutionScale = prefs[Keys.RESOLUTION_SCALE] ?: 0.85f,
+            showFpsOverlay = prefs[Keys.SHOW_FPS] ?: true,
+            rendererBackend = prefs[Keys.RENDERER]?.let { RendererBackend.fromId(it) }
+                ?: RendererBackend.MOBILE_GLUES,
+            darkTheme = prefs[Keys.DARK_THEME] ?: true,
+            accentColorHex = prefs[Keys.ACCENT_COLOR] ?: 0xFF38BDF8,
+            gyroAimEnabled = prefs[Keys.GYRO_ENABLED] ?: false,
+            gyroSensitivity = prefs[Keys.GYRO_SENSITIVITY] ?: 1.0f,
+            mouseSensitivity = prefs[Keys.MOUSE_SENSITIVITY] ?: 1.0f,
+            activeAccountUuid = prefs[Keys.ACTIVE_ACCOUNT_UUID],
+            selectedInstanceId = prefs[Keys.SELECTED_INSTANCE_ID],
+            curseForgeApiKey = prefs[Keys.CURSEFORGE_KEY] ?: ""
         )
     }
 
-    suspend fun getSettings(): LauncherSettings = settingsFlow.first()
+    suspend fun current(): LauncherSettings = settings.first()
 
-    suspend fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
-        val updated = transform(getSettings())
+    suspend fun update(transform: (LauncherSettings) -> LauncherSettings) {
+        val updated = transform(current())
         context.settingsDataStore.edit { prefs ->
-            prefs[Keys.RAM_MB] = updated.ramAllocationMb.coerceIn(512, safeMaxRamMb)
-            prefs[Keys.RENDERER] = updated.defaultRenderer.id
-            prefs[Keys.JVM_ARGS] = updated.customJvmArgs
-            prefs[Keys.RES_SCALE] = updated.resolutionScalePercent.coerceIn(50, 100)
+            prefs[Keys.RAM_MB] = updated.ramAllocationMb.coerceIn(512, deviceMemoryInfoMb.second)
+            prefs[Keys.JVM_ARGS] = updated.jvmArguments
+            prefs[Keys.RESOLUTION_SCALE] = updated.resolutionScale.coerceIn(0.4f, 1.0f)
             prefs[Keys.SHOW_FPS] = updated.showFpsOverlay
-            prefs[Keys.ACCENT_COLOR] = updated.accentColorArgb
+            prefs[Keys.RENDERER] = updated.rendererBackend.id
             prefs[Keys.DARK_THEME] = updated.darkTheme
+            prefs[Keys.ACCENT_COLOR] = updated.accentColorHex
             prefs[Keys.GYRO_ENABLED] = updated.gyroAimEnabled
-            prefs[Keys.GYRO_SENS] = updated.gyroSensitivity
-            prefs[Keys.MOUSE_SENS] = updated.mouseSensitivity
-            prefs[Keys.TOUCH_OPACITY] = updated.touchControlOpacity
-            if (updated.selectedInstanceId != null) {
-                prefs[Keys.SELECTED_INSTANCE] = updated.selectedInstanceId
+            prefs[Keys.GYRO_SENSITIVITY] = updated.gyroSensitivity.coerceIn(0.2f, 3.0f)
+            prefs[Keys.MOUSE_SENSITIVITY] = updated.mouseSensitivity.coerceIn(0.2f, 3.0f)
+            if (updated.activeAccountUuid != null) {
+                prefs[Keys.ACTIVE_ACCOUNT_UUID] = updated.activeAccountUuid
             } else {
-                prefs.remove(Keys.SELECTED_INSTANCE)
+                prefs.remove(Keys.ACTIVE_ACCOUNT_UUID)
             }
-            prefs[Keys.CF_API_KEY] = updated.curseForgeApiKey
-            prefs[Keys.OFFLINE_OWNERS] = updated.offlinePlayForOwners
-            prefs[Keys.SUSTAINED_PERF] = updated.enableSustainedPerformance
+            if (updated.selectedInstanceId != null) {
+                prefs[Keys.SELECTED_INSTANCE_ID] = updated.selectedInstanceId
+            } else {
+                prefs.remove(Keys.SELECTED_INSTANCE_ID)
+            }
+            prefs[Keys.CURSEFORGE_KEY] = updated.curseForgeApiKey
         }
     }
 }

@@ -11,7 +11,7 @@ enum class ModLoaderType(val id: String, val displayName: String) {
     NEOFORGE("neoforge", "NeoForge");
 
     companion object {
-        fun fromId(id: String?): ModLoaderType =
+        fun fromId(id: String): ModLoaderType =
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: VANILLA
     }
 }
@@ -23,15 +23,14 @@ data class GameInstance(
     val minecraftVersion: String,
     val modLoader: ModLoaderType = ModLoaderType.VANILLA,
     val modLoaderVersion: String? = null,
-    val resolvedVersionId: String = minecraftVersion,
-    val gameDirPath: String,
-    val iconColorHex: Long = 0xFF38BDF8L,
+    val gameDir: String,
+    val iconColorHex: Long = 0xFF38BDF8,
     val rendererOverride: RendererBackend? = null,
-    val javaVersionOverride: JavaMajorVersion? = null,
-    val ramMbOverride: Int? = null,
+    val ramAllocationMbOverride: Int? = null,
     val jvmArgsOverride: String? = null,
+    val javaVersionOverride: Int? = null,
     val controlLayoutId: String = "default",
     val isInstalled: Boolean = false,
-    val lastPlayedAt: Long = 0L,
-    val createdAt: Long = System.currentTimeMillis()
+    val lastPlayedEpochMs: Long = 0L,
+    val createdEpochMs: Long = System.currentTimeMillis()
 )
