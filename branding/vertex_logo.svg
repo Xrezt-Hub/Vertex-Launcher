@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B1020"/>
+      <stop offset="55%" stop-color="#111A33"/>
+      <stop offset="100%" stop-color="#070B16"/>
+    </linearGradient>
+    <linearGradient id="leftFacet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="rightFacet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="apexFacet" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E0F2FE"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bgGrad)"/>
+  <polygon points="256,56 429,156 429,356 256,456 83,356 83,156"
+           fill="none" stroke="#1E293B" stroke-width="6"/>
+  <polygon points="116,142 198,142 256,314 256,408" fill="url(#leftFacet)"/>
+  <polygon points="396,142 314,142 256,314 256,408" fill="url(#rightFacet)"/>
+  <polygon points="198,142 256,314 232,334 166,142" fill="#0F172A" fill-opacity="0.24"/>
+  <polygon points="256,112 300,158 256,220 212,158" fill="url(#apexFacet)"/>
+  <polygon points="256,112 300,158 256,220" fill="#38BDF8" fill-opacity="0.35"/>
+</svg>
