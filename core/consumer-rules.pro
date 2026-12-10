@@ -1,0 +1,1 @@
+-keep class com.xrezt.vertexlauncher.core.model.** { *; }
