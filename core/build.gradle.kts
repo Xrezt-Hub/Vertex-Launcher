@@ -12,7 +12,7 @@ android {
 
     defaultConfig {
         minSdk = 26
-        consumerProguardFiles("consumer-rules.pro")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     compileOptions {
@@ -33,14 +33,14 @@ dependencies {
     api(libs.okhttp)
     implementation(libs.okhttp.logging)
 
-    implementation(libs.hilt.android)
-    ksp(libs.hilt.compiler)
-
-    api(libs.androidx.room.runtime)
-    api(libs.androidx.room.ktx)
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
 
-    api(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.datastore.preferences)
+
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
 
     testImplementation(libs.junit)
 }

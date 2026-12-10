@@ -1,7 +1,6 @@
 package com.xrezt.vertexlauncher.core.storage
 
 import android.content.Context
-import com.xrezt.vertexlauncher.core.model.JavaMajorVersion
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
@@ -11,68 +10,54 @@ import javax.inject.Singleton
 class LauncherPaths @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
-    val rootDir: File
-        get() = File(context.getExternalFilesDir(null) ?: context.filesDir, "vertex").apply { mkdirs() }
+    val baseDir: File
+        get() = (context.getExternalFilesDir(null) ?: context.filesDir).also { it.mkdirs() }
 
-    val internalRuntimeRoot: File
-        get() = File(context.filesDir, "runtimes").apply { mkdirs() }
+    val internalRootDir: File
+        get() = context.filesDir.also { it.mkdirs() }
 
-    val sharedGameDataDir: File
-        get() = File(rootDir, "shared").apply { mkdirs() }
+    val runtimesDir: File
+        get() = File(internalRootDir, "runtimes").also { it.mkdirs() }
+
+    val nativeCacheDir: File
+        get() = File(internalRootDir, "natives").also { it.mkdirs() }
 
     val versionsDir: File
-        get() = File(sharedGameDataDir, "versions").apply { mkdirs() }
+        get() = File(baseDir, "versions").also { it.mkdirs() }
 
     val librariesDir: File
-        get() = File(sharedGameDataDir, "libraries").apply { mkdirs() }
+        get() = File(baseDir, "libraries").also { it.mkdirs() }
 
     val assetsDir: File
-        get() = File(sharedGameDataDir, "assets").apply { mkdirs() }
+        get() = File(baseDir, "assets").also { it.mkdirs() }
 
-    val assetsIndexesDir: File
-        get() = File(assetsDir, "indexes").apply { mkdirs() }
+    val instancesDir: File
+        get() = File(baseDir, "instances").also { it.mkdirs() }
 
-    val assetsObjectsDir: File
-        get() = File(assetsDir, "objects").apply { mkdirs() }
-
-    val instancesRootDir: File
-        get() = File(rootDir, "instances").apply { mkdirs() }
-
-    val controlLayoutsDir: File
-        get() = File(rootDir, "controls").apply { mkdirs() }
+    val controlsDir: File
+        get() = File(baseDir, "controls").also { it.mkdirs() }
 
     val logsDir: File
-        get() = File(rootDir, "logs").apply { mkdirs() }
+        get() = File(baseDir, "logs").also { it.mkdirs() }
 
-    val cacheDir: File
-        get() = File(context.cacheDir, "vertex_cache").apply { mkdirs() }
-
-    val nativeLibDir: String
-        get() = context.applicationInfo.nativeLibraryDir
-
-    fun runtimeDir(version: JavaMajorVersion): File =
-        File(internalRuntimeRoot, version.folderName).apply { mkdirs() }
-
-    fun versionDir(versionId: String): File =
-        File(versionsDir, versionId).apply { mkdirs() }
-
-    fun versionJsonFile(versionId: String): File =
-        File(versionDir(versionId), "$versionId.json")
-
-    fun versionJarFile(versionId: String): File =
-        File(versionDir(versionId), "$versionId.jar")
+    val tempDir: File
+        get() = File(context.cacheDir, "vertex_tmp").also { it.mkdirs() }
 
     fun instanceDir(instanceId: String): File =
-        File(instancesRootDir, instanceId).apply { mkdirs() }
+        File(instancesDir, instanceId).also {
+            it.mkdirs()
+            File(it, "mods").mkdirs()
+            File(it, "resourcepacks").mkdirs()
+            File(it, "shaderpacks").mkdirs()
+            File(it, "saves").mkdirs()
+            File(it, "config").mkdirs()
+        }
 
-    fun instanceModsDir(instanceId: String): File =
-        File(instanceDir(instanceId), "mods").apply { mkdirs() }
+    fun versionDir(versionId: String): File =
+        File(versionsDir, versionId).also { it.mkdirs() }
 
-    fun instanceResourcePacksDir(instanceId: String): File =
-        File(instanceDir(instanceId), "resourcepacks").apply { mkdirs() }
-
-    fun instanceShaderPacksDir(instanceId: String): File =
-        File(instanceDir(instanceId), "shaderpacks").apply { mkdirs() }
+    fun runtimeDir(folderName: String): File =
+        File(runtimesDir, folderName).also { it.mkdirs() }
 
     fun latestLogFile(): File = File(logsDir, "latest.log")
 }

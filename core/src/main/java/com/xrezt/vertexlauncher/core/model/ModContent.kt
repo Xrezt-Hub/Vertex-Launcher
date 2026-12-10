@@ -9,14 +9,14 @@ enum class ContentSource(val displayName: String) {
 }
 
 @Serializable
-enum class ContentKind(val folderName: String, val displayName: String) {
-    MOD("mods", "Mods"),
-    RESOURCE_PACK("resourcepacks", "Resource Packs"),
-    SHADER_PACK("shaderpacks", "Shader Packs")
+enum class ContentType(val displayName: String, val folderName: String, val modrinthType: String, val curseForgeClassId: Int) {
+    MOD("Mods", "mods", "mod", 6),
+    RESOURCE_PACK("Resource Packs", "resourcepacks", "resourcepack", 12),
+    SHADER_PACK("Shader Packs", "shaderpacks", "shader", 6552)
 }
 
 @Serializable
-data class RemoteContentItem(
+data class RemoteContentProject(
     val id: String,
     val slug: String,
     val title: String,
@@ -25,13 +25,13 @@ data class RemoteContentItem(
     val iconUrl: String?,
     val downloads: Long,
     val source: ContentSource,
-    val kind: ContentKind,
-    val supportedLoaders: List<String> = emptyList(),
-    val supportedVersions: List<String> = emptyList()
+    val contentType: ContentType,
+    val supportedVersions: List<String> = emptyList(),
+    val supportedLoaders: List<String> = emptyList()
 )
 
 @Serializable
-data class RemoteContentDependency(
+data class ContentDependency(
     val projectId: String,
     val versionId: String? = null,
     val required: Boolean = true
@@ -45,21 +45,21 @@ data class RemoteContentVersion(
     val fileName: String,
     val downloadUrl: String,
     val sha1: String?,
-    val sizeBytes: Long,
+    val fileSizeBytes: Long,
     val gameVersions: List<String>,
     val loaders: List<String>,
-    val dependencies: List<RemoteContentDependency> = emptyList()
+    val dependencies: List<ContentDependency> = emptyList()
 )
 
 @Serializable
 data class InstalledModFile(
     val fileName: String,
-    val displayName: String,
     val filePath: String,
-    val sizeBytes: Long,
+    val contentType: ContentType,
     val enabled: Boolean,
-    val kind: ContentKind,
-    val sourceProjectId: String? = null,
-    val sourceVersionId: String? = null,
-    val source: ContentSource? = null
+    val sizeBytes: Long,
+    val lastModified: Long,
+    val trackedProjectId: String? = null,
+    val trackedVersionId: String? = null,
+    val trackedSource: ContentSource? = null
 )

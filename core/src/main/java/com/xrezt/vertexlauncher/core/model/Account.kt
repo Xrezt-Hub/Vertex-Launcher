@@ -9,13 +9,18 @@ enum class AccountType {
 }
 
 @Serializable
-enum class SkinVariant {
-    CLASSIC,
-    SLIM
+enum class SkinVariant(val apiValue: String) {
+    CLASSIC("classic"),
+    SLIM("slim");
+
+    companion object {
+        fun fromApi(value: String?): SkinVariant =
+            if (value.equals("slim", ignoreCase = true)) SLIM else CLASSIC
+    }
 }
 
 @Serializable
-data class CapeInfo(
+data class MinecraftCape(
     val id: String,
     val state: String,
     val url: String,
@@ -23,40 +28,28 @@ data class CapeInfo(
 )
 
 @Serializable
-data class Account(
-    val id: String,
-    val username: String,
+data class MinecraftAccount(
     val uuid: String,
-    val type: AccountType,
-    val ownsMinecraft: Boolean,
+    val username: String,
+    val accountType: AccountType,
+    val accessToken: String,
+    val refreshToken: String,
+    val expiresAtEpochMillis: Long,
+    val ownsJavaEdition: Boolean,
+    val isMicrosoftOnlineToken: Boolean = true,
     val skinUrl: String? = null,
     val skinVariant: SkinVariant = SkinVariant.CLASSIC,
-    val capes: List<CapeInfo> = emptyList(),
+    val capes: List<MinecraftCape> = emptyList(),
     val activeCapeId: String? = null,
-    val accessTokenExpiresAtEpochMs: Long = 0L,
-    val isActive: Boolean = false
+    val isSelected: Boolean = false
 ) {
     val isTokenExpired: Boolean
-        get() = type == AccountType.MICROSOFT &&
-            System.currentTimeMillis() >= (accessTokenExpiresAtEpochMs - TOKEN_EXPIRY_BUFFER_MS)
+        get() = System.currentTimeMillis() >= (expiresAtEpochMillis - 120_000L)
 
     val formattedUuid: String
         get() {
-            val clean = uuid.replace("-", "")
-            if (clean.length != 32) return uuid
-            return "${clean.substring(0, 8)}-${clean.substring(8, 12)}-${clean.substring(12, 16)}-${clean.substring(16, 20)}-${clean.substring(20, 32)}"
+            val raw = uuid.replace("-", "")
+            if (raw.length != 32) return uuid
+            return "${raw.substring(0, 8)}-${raw.substring(8, 12)}-${raw.substring(12, 16)}-${raw.substring(16, 20)}-${raw.substring(20)}"
         }
-
-    companion object {
-        private const val TOKEN_EXPIRY_BUFFER_MS = 120_000L
-
-        fun demoAccount(): Account = Account(
-            id = "demo-account",
-            username = "Player",
-            uuid = "00000000000000000000000000000000",
-            type = AccountType.DEMO,
-            ownsMinecraft = false,
-            isActive = false
-        )
-    }
 }

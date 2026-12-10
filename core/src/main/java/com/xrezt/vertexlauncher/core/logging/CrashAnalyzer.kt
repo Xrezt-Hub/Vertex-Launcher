@@ -1,80 +1,60 @@
 package com.xrezt.vertexlauncher.core.logging
 
-import javax.inject.Inject
-import javax.inject.Singleton
-
-data class CrashReportSummary(
+data class CrashDiagnosis(
     val exitCode: Int,
     val title: String,
-    val diagnosis: String,
-    val recommendation: String,
-    val relevantLines: List<String>
+    val summary: String,
+    val suggestion: String
 )
 
-@Singleton
-class CrashAnalyzer @Inject constructor() {
-
-    fun analyze(exitCode: Int, logLines: List<String>): CrashReportSummary? {
-        if (exitCode == 0) return null
-
-        val joined = logLines.joinToString("\n")
-        val relevant = logLines.filter { line ->
-            line.contains("Exception", ignoreCase = true) ||
-                line.contains("Error", ignoreCase = true) ||
-                line.contains("FATAL", ignoreCase = true) ||
-                line.contains("UnsatisfiedLinkError", ignoreCase = true) ||
-                line.contains("SIGSEGV", ignoreCase = true) ||
-                line.contains("OutOfMemoryError", ignoreCase = true)
-        }.takeLast(20)
-
+object CrashAnalyzer {
+    fun analyze(exitCode: Int, logLines: List<String>): CrashDiagnosis {
+        val joined = logLines.takeLast(250).joinToString("\n")
         return when {
-            joined.contains("OutOfMemoryError", ignoreCase = true) || exitCode == 137 -> CrashReportSummary(
+            joined.contains("OutOfMemoryError", ignoreCase = true) || exitCode == 137 -> CrashDiagnosis(
                 exitCode = exitCode,
                 title = "Out of Memory",
-                diagnosis = "The JVM exhausted its allocated heap or Android LMK terminated the process.",
-                recommendation = "Increase RAM allocation in Settings (or reduce it if Android killed the app on a low-RAM device) and lower render distance.",
-                relevantLines = relevant
+                summary = "The JVM or Android LMKD ran out of available memory.",
+                suggestion = "Lower RAM allocation in Settings to stay within 60% of total device RAM, or reduce render distance."
             )
-
-            joined.contains("UnsupportedClassVersionError", ignoreCase = true) -> CrashReportSummary(
+            joined.contains("UnsupportedClassVersionError", ignoreCase = true) -> CrashDiagnosis(
                 exitCode = exitCode,
-                title = "Incompatible Java Version",
-                diagnosis = "Minecraft or an installed mod requires a newer Java runtime than the one selected.",
-                recommendation = "Use Auto Java selection or switch this instance to Java 21 (Minecraft 1.20.5+) or Java 17 (1.17–1.20.4).",
-                relevantLines = relevant
+                title = "Java Version Mismatch",
+                summary = "This Minecraft version or mod requires a newer Java runtime.",
+                suggestion = "Switch the instance runtime to Java 21 for 1.20.5+ or Java 17 for 1.17–1.20.4."
             )
-
-            joined.contains("GLFW", ignoreCase = true) && joined.contains("UnsatisfiedLinkError", ignoreCase = true) -> CrashReportSummary(
+            joined.contains("GLFW", ignoreCase = true) && joined.contains("UnsatisfiedLinkError", ignoreCase = true) -> CrashDiagnosis(
                 exitCode = exitCode,
-                title = "Native LWJGL/GLFW Bridge Error",
-                diagnosis = "LWJGL could not resolve a native symbol in libvertex_glfw.so.",
-                recommendation = "Verify the instance's LWJGL version matches the bundled Android bridge and reinstall instance libraries.",
-                relevantLines = relevant
+                title = "Native Bridge Library Error",
+                summary = "LWJGL could not resolve a native GLFW symbol.",
+                suggestion = "Verify libvertex_glfw.so is packaged for your device ABI and switch renderer to GL4ES."
             )
-
-            joined.contains("Vulkan", ignoreCase = true) || joined.contains("Zink", ignoreCase = true) -> CrashReportSummary(
+            joined.contains("GL_INVALID_OPERATION", ignoreCase = true) ||
+                joined.contains("EGL_BAD", ignoreCase = true) ||
+                joined.contains("Vulkan", ignoreCase = true) && joined.contains("failed", ignoreCase = true) -> CrashDiagnosis(
                 exitCode = exitCode,
-                title = "Graphics Renderer Initialization Failure",
-                diagnosis = "The selected Vulkan/Zink renderer failed to initialize on this GPU driver.",
-                recommendation = "Switch renderer backend to GL4ES or MobileGlues in Settings.",
-                relevantLines = relevant
+                title = "Graphics Renderer Failure",
+                summary = "The selected OpenGL/Vulkan translation backend rejected a graphics call.",
+                suggestion = "Switch renderer in Settings (try GL4ES for broad compatibility or MobileGlues for 1.21+)."
             )
-
             joined.contains("ModResolutionException", ignoreCase = true) ||
-                joined.contains("Incompatible mods found", ignoreCase = true) -> CrashReportSummary(
+                joined.contains("Incompatible mod set", ignoreCase = true) -> CrashDiagnosis(
                 exitCode = exitCode,
                 title = "Mod Dependency Conflict",
-                diagnosis = "One or more installed mods are incompatible with this Minecraft or loader version.",
-                recommendation = "Open the Mods tab and disable recently added mods or install missing dependencies.",
-                relevantLines = relevant
+                summary = "One or more installed mods are incompatible with this loader or Minecraft version.",
+                suggestion = "Open the Mod Manager to disable recently added mods or install missing dependencies."
             )
-
-            else -> CrashReportSummary(
+            exitCode == 139 || exitCode == -11 -> CrashDiagnosis(
                 exitCode = exitCode,
-                title = "Game Process Exited (Code $exitCode)",
-                diagnosis = "Minecraft terminated unexpectedly.",
-                recommendation = "Inspect the highlighted log lines below or share the full log for troubleshooting.",
-                relevantLines = relevant.ifEmpty { logLines.takeLast(15) }
+                title = "Native Segmentation Fault (SIGSEGV)",
+                summary = "A native graphics driver or JNI library encountered an invalid memory access.",
+                suggestion = "Switch renderer backend and disable experimental shader packs."
+            )
+            else -> CrashDiagnosis(
+                exitCode = exitCode,
+                title = "Unexpected Game Exit (Code $exitCode)",
+                summary = "Minecraft terminated unexpectedly. Inspect the tail of latest.log for details.",
+                suggestion = "Share the crash log from the Logs screen or retry with Vanilla + GL4ES."
             )
         }
     }

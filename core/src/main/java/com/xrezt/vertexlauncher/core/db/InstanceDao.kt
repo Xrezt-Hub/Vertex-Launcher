@@ -8,23 +8,23 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface InstanceDao {
-    @Query("SELECT * FROM instances ORDER BY lastPlayedEpochMs DESC, createdAtEpochMs DESC")
+    @Query("SELECT * FROM instances ORDER BY lastPlayedAt DESC, createdAt DESC")
     fun observeAll(): Flow<List<InstanceEntity>>
-
-    @Query("SELECT * FROM instances ORDER BY lastPlayedEpochMs DESC, createdAtEpochMs DESC")
-    suspend fun getAll(): List<InstanceEntity>
 
     @Query("SELECT * FROM instances WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): InstanceEntity?
 
+    @Query("SELECT * FROM instances ORDER BY lastPlayedAt DESC, createdAt DESC")
+    suspend fun getAll(): List<InstanceEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(instance: InstanceEntity)
+    suspend fun upsert(entity: InstanceEntity)
 
     @Query("UPDATE instances SET isInstalled = :installed, resolvedVersionId = :resolvedVersionId WHERE id = :id")
     suspend fun markInstalled(id: String, installed: Boolean, resolvedVersionId: String)
 
-    @Query("UPDATE instances SET lastPlayedEpochMs = :timestampMs, totalPlaytimeMinutes = totalPlaytimeMinutes + :deltaMinutes WHERE id = :id")
-    suspend fun recordPlaySession(id: String, timestampMs: Long, deltaMinutes: Long)
+    @Query("UPDATE instances SET lastPlayedAt = :timestamp WHERE id = :id")
+    suspend fun updateLastPlayed(id: String, timestamp: Long)
 
     @Query("DELETE FROM instances WHERE id = :id")
     suspend fun deleteById(id: String)

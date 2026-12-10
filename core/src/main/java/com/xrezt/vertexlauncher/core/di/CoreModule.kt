@@ -23,21 +23,22 @@ object CoreModule {
     @Singleton
     fun provideJson(): Json = Json {
         ignoreUnknownKeys = true
-        isLenient = true
         encodeDefaults = true
-        prettyPrint = true
+        isLenient = true
+        prettyPrint = false
     }
 
     @Provides
     @Singleton
     fun provideOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
         .retryOnConnectionFailure(true)
         .addInterceptor { chain ->
             val request = chain.request().newBuilder()
-                .header("User-Agent", "VertexLauncher/1.0 (Android; Minecraft Java Edition)")
+                .header("User-Agent", "VertexLauncher/1.0 (Android; +https://github.com/Xrezt-Hub/Vertex-Launcher)")
                 .build()
             chain.proceed(request)
         }
@@ -46,13 +47,19 @@ object CoreModule {
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): VertexDatabase =
-        Room.databaseBuilder(context, VertexDatabase::class.java, "vertex_launcher.db")
+        Room.databaseBuilder(
+            context,
+            VertexDatabase::class.java,
+            "vertex_launcher.db"
+        )
             .fallbackToDestructiveMigration()
             .build()
 
     @Provides
+    @Singleton
     fun provideInstanceDao(db: VertexDatabase): InstanceDao = db.instanceDao()
 
     @Provides
+    @Singleton
     fun provideServerDao(db: VertexDatabase): ServerDao = db.serverDao()
 }

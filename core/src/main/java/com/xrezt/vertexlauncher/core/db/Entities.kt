@@ -13,39 +13,37 @@ data class InstanceEntity(
     @PrimaryKey val id: String,
     val name: String,
     val minecraftVersion: String,
-    val loaderType: String,
-    val loaderVersion: String?,
+    val modLoader: String,
+    val modLoaderVersion: String?,
     val resolvedVersionId: String,
-    val javaVersionOverride: Int?,
+    val gameDirPath: String,
+    val iconColorHex: Long,
     val rendererOverride: String?,
-    val ramAllocationMb: Int?,
-    val customJvmArgs: String,
-    val resolutionScale: Float,
+    val javaVersionOverride: Int?,
+    val ramMbOverride: Int?,
+    val jvmArgsOverride: String?,
     val controlLayoutId: String,
-    val iconColorHex: String,
-    val createdAtEpochMs: Long,
-    val lastPlayedEpochMs: Long,
-    val totalPlaytimeMinutes: Long,
-    val isInstalled: Boolean
+    val isInstalled: Boolean,
+    val lastPlayedAt: Long,
+    val createdAt: Long
 ) {
     fun toDomain(): GameInstance = GameInstance(
         id = id,
         name = name,
         minecraftVersion = minecraftVersion,
-        loaderType = ModLoaderType.fromId(loaderType),
-        loaderVersion = loaderVersion,
+        modLoader = ModLoaderType.fromId(modLoader),
+        modLoaderVersion = modLoaderVersion,
         resolvedVersionId = resolvedVersionId,
-        javaVersionOverride = javaVersionOverride?.let(JavaMajorVersion::fromMajor),
-        rendererOverride = rendererOverride?.let(RendererBackend::fromId),
-        ramAllocationMb = ramAllocationMb,
-        customJvmArgs = customJvmArgs,
-        resolutionScale = resolutionScale,
-        controlLayoutId = controlLayoutId,
+        gameDirPath = gameDirPath,
         iconColorHex = iconColorHex,
-        createdAtEpochMs = createdAtEpochMs,
-        lastPlayedEpochMs = lastPlayedEpochMs,
-        totalPlaytimeMinutes = totalPlaytimeMinutes,
-        isInstalled = isInstalled
+        rendererOverride = rendererOverride?.let { RendererBackend.fromId(it) },
+        javaVersionOverride = javaVersionOverride?.let { JavaMajorVersion.fromMajor(it) },
+        ramMbOverride = ramMbOverride,
+        jvmArgsOverride = jvmArgsOverride,
+        controlLayoutId = controlLayoutId,
+        isInstalled = isInstalled,
+        lastPlayedAt = lastPlayedAt,
+        createdAt = createdAt
     )
 
     companion object {
@@ -53,20 +51,19 @@ data class InstanceEntity(
             id = instance.id,
             name = instance.name,
             minecraftVersion = instance.minecraftVersion,
-            loaderType = instance.loaderType.id,
-            loaderVersion = instance.loaderVersion,
+            modLoader = instance.modLoader.id,
+            modLoaderVersion = instance.modLoaderVersion,
             resolvedVersionId = instance.resolvedVersionId,
-            javaVersionOverride = instance.javaVersionOverride?.major,
-            rendererOverride = instance.rendererOverride?.id,
-            ramAllocationMb = instance.ramAllocationMb,
-            customJvmArgs = instance.customJvmArgs,
-            resolutionScale = instance.resolutionScale,
-            controlLayoutId = instance.controlLayoutId,
+            gameDirPath = instance.gameDirPath,
             iconColorHex = instance.iconColorHex,
-            createdAtEpochMs = instance.createdAtEpochMs,
-            lastPlayedEpochMs = instance.lastPlayedEpochMs,
-            totalPlaytimeMinutes = instance.totalPlaytimeMinutes,
-            isInstalled = instance.isInstalled
+            rendererOverride = instance.rendererOverride?.id,
+            javaVersionOverride = instance.javaVersionOverride?.major,
+            ramMbOverride = instance.ramMbOverride,
+            jvmArgsOverride = instance.jvmArgsOverride,
+            controlLayoutId = instance.controlLayoutId,
+            isInstalled = instance.isInstalled,
+            lastPlayedAt = instance.lastPlayedAt,
+            createdAt = instance.createdAt
         )
     }
 }
@@ -78,7 +75,7 @@ data class ServerEntity(
     val address: String,
     val port: Int,
     val preferredInstanceId: String?,
-    val addedAtEpochMs: Long
+    val sortOrder: Int
 ) {
     fun toDomain(): ServerEntry = ServerEntry(
         id = id,
@@ -86,17 +83,17 @@ data class ServerEntity(
         address = address,
         port = port,
         preferredInstanceId = preferredInstanceId,
-        addedAtEpochMs = addedAtEpochMs
+        sortOrder = sortOrder
     )
 
     companion object {
-        fun fromDomain(entry: ServerEntry): ServerEntity = ServerEntity(
-            id = entry.id,
-            name = entry.name,
-            address = entry.address,
-            port = entry.port,
-            preferredInstanceId = entry.preferredInstanceId,
-            addedAtEpochMs = entry.addedAtEpochMs
+        fun fromDomain(server: ServerEntry): ServerEntity = ServerEntity(
+            id = server.id,
+            name = server.name,
+            address = server.address,
+            port = server.port,
+            preferredInstanceId = server.preferredInstanceId,
+            sortOrder = server.sortOrder
         )
     }
 }

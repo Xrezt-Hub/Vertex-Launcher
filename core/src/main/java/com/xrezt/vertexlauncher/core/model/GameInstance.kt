@@ -11,7 +11,7 @@ enum class ModLoaderType(val id: String, val displayName: String) {
     NEOFORGE("neoforge", "NeoForge");
 
     companion object {
-        fun fromId(id: String): ModLoaderType =
+        fun fromId(id: String?): ModLoaderType =
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: VANILLA
     }
 }
@@ -21,25 +21,17 @@ data class GameInstance(
     val id: String,
     val name: String,
     val minecraftVersion: String,
-    val loaderType: ModLoaderType = ModLoaderType.VANILLA,
-    val loaderVersion: String? = null,
+    val modLoader: ModLoaderType = ModLoaderType.VANILLA,
+    val modLoaderVersion: String? = null,
     val resolvedVersionId: String = minecraftVersion,
-    val javaVersionOverride: JavaMajorVersion? = null,
+    val gameDirPath: String,
+    val iconColorHex: Long = 0xFF38BDF8L,
     val rendererOverride: RendererBackend? = null,
-    val ramAllocationMb: Int? = null,
-    val customJvmArgs: String = "",
-    val resolutionScale: Float = 1.0f,
+    val javaVersionOverride: JavaMajorVersion? = null,
+    val ramMbOverride: Int? = null,
+    val jvmArgsOverride: String? = null,
     val controlLayoutId: String = "default",
-    val iconColorHex: String = "#38BDF8",
-    val createdAtEpochMs: Long = System.currentTimeMillis(),
-    val lastPlayedEpochMs: Long = 0L,
-    val totalPlaytimeMinutes: Long = 0L,
-    val isInstalled: Boolean = false
-) {
-    val loaderSummary: String
-        get() = if (loaderType == ModLoaderType.VANILLA || loaderVersion.isNullOrBlank()) {
-            "Minecraft $minecraftVersion"
-        } else {
-            "Minecraft $minecraftVersion • ${loaderType.displayName} $loaderVersion"
-        }
-}
+    val isInstalled: Boolean = false,
+    val lastPlayedAt: Long = 0L,
+    val createdAt: Long = System.currentTimeMillis()
+)
