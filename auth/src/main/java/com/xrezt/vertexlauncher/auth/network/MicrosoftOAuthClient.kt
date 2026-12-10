@@ -1,25 +1,27 @@
 package com.xrezt.vertexlauncher.auth.network
 
 import android.net.Uri
+import com.xrezt.vertexlauncher.auth.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.util.Base64
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.coroutineContext
 
 @Serializable
 data class DeviceCodeResponse(
-    @SerialName("device_code") val deviceCode: String,
     @SerialName("user_code") val userCode: String,
+    @SerialName("device_code") val deviceCode: String,
     @SerialName("verification_uri") val verificationUri: String,
     @SerialName("expires_in") val expiresInSeconds: Int,
     @SerialName("interval") val intervalSeconds: Int = 5,
@@ -28,26 +30,21 @@ data class DeviceCodeResponse(
 
 @Serializable
 data class MicrosoftTokenResponse(
-    @SerialName("access_token") val accessToken: String,
-    @SerialName("refresh_token") val refreshToken: String? = null,
-    @SerialName("expires_in") val expiresInSeconds: Long = 3600,
-    @SerialName("token_type") val tokenType: String = "Bearer"
+    @SerialName("access_token") val accessToken: String = "",
+    @SerialName("refresh_token") val refreshToken: String = "",
+    @SerialName("expires_in") val expiresInSeconds: Long = 3600L,
+    @SerialName("error") val error: String? = null,
+    @SerialName("error_description") val errorDescription: String? = null
 )
 
-@Serializable
-private data class OAuthErrorResponse(
-    val error: String = "",
-    @SerialName("error_description") val errorDescription: String = ""
+data class MicrosoftAuthTokens(
+    val accessToken: String,
+    val refreshToken: String,
+    val expiresInSeconds: Long,
+    val isMicrosoftOnlineToken: Boolean
 )
 
-data class PkceSession(
-    val codeVerifier: String,
-    val codeChallenge: String,
-    val state: String,
-    val authorizeUrl: String
-)
-
-class MicrosoftAuthException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class AuthFlowException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 @Singleton
 class MicrosoftOAuthClient @Inject constructor(
@@ -55,155 +52,178 @@ class MicrosoftOAuthClient @Inject constructor(
     private val json: Json
 ) {
     companion object {
-        private const val DEVICE_CODE_ENDPOINT =
-            "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
-        private const val TOKEN_ENDPOINT =
-            "https://login.microsoftonline.com/consumers/oauth2/v2.0/token"
-        private const val AUTHORIZE_ENDPOINT =
-            "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize"
-        const val REDIRECT_URI = "vertexlauncher://auth/callback"
-        const val OAUTH_SCOPE = "XboxLive.signin offline_access"
+        private const val DEVICE_CODE_URL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
+        private const val MS_ONLINE_TOKEN_URL = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token"
+        private const val MS_ONLINE_SCOPE = "XboxLive.signin offline_access"
 
-        fun createPkceChallenge(verifier: String): String {
-            val digest = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
-        }
-
-        fun generateRandomUrlSafe(byteLength: Int = 32): String {
-            val bytes = ByteArray(byteLength)
-            SecureRandom().nextBytes(bytes)
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-        }
+        const val LIVE_CLIENT_ID = "00000000402b5328"
+        const val LIVE_REDIRECT_URI = "https://login.live.com/oauth20_desktop.srf"
+        private const val LIVE_AUTHORIZE_URL = "https://login.live.com/oauth20_authorize.srf"
+        private const val LIVE_TOKEN_URL = "https://login.live.com/oauth20_token.srf"
+        private const val LIVE_SCOPE = "service::user.auth.xboxlive.com::MBI_SSL"
     }
 
-    fun createBrowserPkceSession(clientId: String): PkceSession {
-        val verifier = generateRandomUrlSafe(48)
-        val challenge = createPkceChallenge(verifier)
-        val state = generateRandomUrlSafe(16)
-        val uri = Uri.parse(AUTHORIZE_ENDPOINT).buildUpon()
-            .appendQueryParameter("client_id", clientId)
-            .appendQueryParameter("response_type", "code")
-            .appendQueryParameter("redirect_uri", REDIRECT_URI)
-            .appendQueryParameter("response_mode", "query")
-            .appendQueryParameter("scope", OAUTH_SCOPE)
-            .appendQueryParameter("code_challenge", challenge)
-            .appendQueryParameter("code_challenge_method", "S256")
-            .appendQueryParameter("state", state)
-            .appendQueryParameter("prompt", "select_account")
-            .build()
-        return PkceSession(
-            codeVerifier = verifier,
-            codeChallenge = challenge,
-            state = state,
-            authorizeUrl = uri.toString()
-        )
-    }
+    private val azureClientId: String
+        get() = BuildConfig.MS_AZURE_CLIENT_ID
 
-    suspend fun requestDeviceCode(clientId: String): DeviceCodeResponse = withContext(Dispatchers.IO) {
+    suspend fun requestDeviceCode(): DeviceCodeResponse = withContext(Dispatchers.IO) {
         val form = FormBody.Builder()
-            .add("client_id", clientId)
-            .add("scope", OAUTH_SCOPE)
+            .add("client_id", azureClientId)
+            .add("scope", MS_ONLINE_SCOPE)
             .build()
+
         val request = Request.Builder()
-            .url(DEVICE_CODE_ENDPOINT)
+            .url(DEVICE_CODE_URL)
             .post(form)
             .build()
 
         httpClient.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
+            val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                val err = runCatching { json.decodeFromString<OAuthErrorResponse>(bodyStr) }.getOrNull()
-                throw MicrosoftAuthException(
-                    "Device code request failed (${response.code}): ${err?.errorDescription?.ifBlank { bodyStr } ?: bodyStr}"
-                )
+                throw AuthFlowException("Device code request failed (HTTP ${response.code}): $body")
             }
-            json.decodeFromString(bodyStr)
+            json.decodeFromString<DeviceCodeResponse>(body)
         }
     }
 
     suspend fun pollDeviceCodeToken(
-        clientId: String,
-        deviceCode: DeviceCodeResponse
-    ): MicrosoftTokenResponse = withContext(Dispatchers.IO) {
-        var pollIntervalMs = deviceCode.intervalSeconds.coerceAtLeast(3) * 1000L
+        deviceCode: DeviceCodeResponse,
+        onStatusUpdate: (String) -> Unit = {}
+    ): MicrosoftAuthTokens {
         val deadline = System.currentTimeMillis() + (deviceCode.expiresInSeconds * 1000L)
+        var intervalMs = (deviceCode.intervalSeconds.coerceAtLeast(3)) * 1000L
 
-        while (System.currentTimeMillis() < deadline) {
-            delay(pollIntervalMs)
-            val form = FormBody.Builder()
-                .add("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
-                .add("client_id", clientId)
-                .add("device_code", deviceCode.deviceCode)
-                .build()
-            val request = Request.Builder()
-                .url(TOKEN_ENDPOINT)
-                .post(form)
-                .build()
+        while (coroutineContext.isActive && System.currentTimeMillis() < deadline) {
+            delay(intervalMs)
 
-            httpClient.newCall(request).execute().use { response ->
-                val bodyStr = response.body?.string().orEmpty()
-                if (response.isSuccessful) {
-                    return@withContext json.decodeFromString<MicrosoftTokenResponse>(bodyStr)
-                }
-                val err = runCatching { json.decodeFromString<OAuthErrorResponse>(bodyStr) }.getOrNull()
-                when (err?.error) {
-                    "authorization_pending" -> Unit
-                    "slow_down" -> pollIntervalMs += 5000L
-                    "authorization_declined" -> throw MicrosoftAuthException("Sign-in was cancelled by the user.")
-                    "expired_token" -> throw MicrosoftAuthException("Device code expired. Please try signing in again.")
-                    else -> throw MicrosoftAuthException(
-                        "Microsoft token polling failed (${response.code}): ${err?.errorDescription?.ifBlank { bodyStr } ?: bodyStr}"
-                    )
+            val tokenResponse = withContext(Dispatchers.IO) {
+                val form = FormBody.Builder()
+                    .add("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
+                    .add("client_id", azureClientId)
+                    .add("device_code", deviceCode.deviceCode)
+                    .build()
+
+                val request = Request.Builder()
+                    .url(MS_ONLINE_TOKEN_URL)
+                    .post(form)
+                    .build()
+
+                httpClient.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    json.decodeFromString<MicrosoftTokenResponse>(body)
                 }
             }
+
+            when (tokenResponse.error) {
+                null -> {
+                    if (tokenResponse.accessToken.isNotBlank()) {
+                        return MicrosoftAuthTokens(
+                            accessToken = tokenResponse.accessToken,
+                            refreshToken = tokenResponse.refreshToken,
+                            expiresInSeconds = tokenResponse.expiresInSeconds,
+                            isMicrosoftOnlineToken = true
+                        )
+                    }
+                    throw AuthFlowException("Microsoft returned an empty access token.")
+                }
+                "authorization_pending" -> onStatusUpdate("Waiting for Microsoft sign-in confirmation...")
+                "slow_down" -> {
+                    intervalMs += 5_000L
+                    onStatusUpdate("Polling slowed by Microsoft; waiting...")
+                }
+                "authorization_declined" -> throw AuthFlowException("Sign-in was cancelled by the user.")
+                "expired_token" -> throw AuthFlowException("Device code expired. Please request a new code.")
+                else -> throw AuthFlowException(
+                    tokenResponse.errorDescription ?: "Microsoft OAuth error: ${tokenResponse.error}"
+                )
+            }
         }
-        throw MicrosoftAuthException("Microsoft sign-in timed out before completion.")
+        throw AuthFlowException("Device code timed out before sign-in completed.")
     }
 
-    suspend fun exchangeAuthorizationCode(
-        clientId: String,
-        authorizationCode: String,
-        codeVerifier: String
-    ): MicrosoftTokenResponse = withContext(Dispatchers.IO) {
+    fun buildBrowserAuthorizeUrl(): String {
+        return LIVE_AUTHORIZE_URL.toHttpUrl().newBuilder()
+            .addQueryParameter("client_id", LIVE_CLIENT_ID)
+            .addQueryParameter("response_type", "code")
+            .addQueryParameter("scope", LIVE_SCOPE)
+            .addQueryParameter("redirect_uri", LIVE_REDIRECT_URI)
+            .addQueryParameter("prompt", "select_account")
+            .build()
+            .toString()
+    }
+
+    fun extractCodeFromRedirectUrl(redirectUrl: String): String? {
+        val uri = runCatching { Uri.parse(redirectUrl) }.getOrNull() ?: return null
+        return uri.getQueryParameter("code")?.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun exchangeBrowserAuthCode(code: String): MicrosoftAuthTokens = withContext(Dispatchers.IO) {
         val form = FormBody.Builder()
-            .add("client_id", clientId)
+            .add("client_id", LIVE_CLIENT_ID)
+            .add("code", code)
             .add("grant_type", "authorization_code")
-            .add("code", authorizationCode)
-            .add("redirect_uri", REDIRECT_URI)
-            .add("code_verifier", codeVerifier)
-            .add("scope", OAUTH_SCOPE)
+            .add("redirect_uri", LIVE_REDIRECT_URI)
+            .add("scope", LIVE_SCOPE)
             .build()
-        executeTokenRequest(form)
-    }
 
-    suspend fun refreshAccessToken(
-        clientId: String,
-        refreshToken: String
-    ): MicrosoftTokenResponse = withContext(Dispatchers.IO) {
-        val form = FormBody.Builder()
-            .add("client_id", clientId)
-            .add("grant_type", "refresh_token")
-            .add("refresh_token", refreshToken)
-            .add("scope", OAUTH_SCOPE)
-            .build()
-        executeTokenRequest(form)
-    }
-
-    private fun executeTokenRequest(form: FormBody): MicrosoftTokenResponse {
         val request = Request.Builder()
-            .url(TOKEN_ENDPOINT)
+            .url(LIVE_TOKEN_URL)
             .post(form)
             .build()
 
         httpClient.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                val err = runCatching { json.decodeFromString<OAuthErrorResponse>(bodyStr) }.getOrNull()
-                throw MicrosoftAuthException(
-                    "Token exchange failed (${response.code}): ${err?.errorDescription?.ifBlank { bodyStr } ?: bodyStr}"
+            val body = response.body?.string().orEmpty()
+            val parsed = json.decodeFromString<MicrosoftTokenResponse>(body)
+            if (!response.isSuccessful || parsed.accessToken.isBlank()) {
+                throw AuthFlowException(
+                    parsed.errorDescription ?: "Browser OAuth exchange failed (HTTP ${response.code})"
                 )
             }
-            return json.decodeFromString(bodyStr)
+            MicrosoftAuthTokens(
+                accessToken = parsed.accessToken,
+                refreshToken = parsed.refreshToken,
+                expiresInSeconds = parsed.expiresInSeconds,
+                isMicrosoftOnlineToken = false
+            )
+        }
+    }
+
+    suspend fun refreshToken(
+        refreshToken: String,
+        isMicrosoftOnlineToken: Boolean
+    ): MicrosoftAuthTokens = withContext(Dispatchers.IO) {
+        val (url, form) = if (isMicrosoftOnlineToken) {
+            MS_ONLINE_TOKEN_URL to FormBody.Builder()
+                .add("client_id", azureClientId)
+                .add("refresh_token", refreshToken)
+                .add("grant_type", "refresh_token")
+                .add("scope", MS_ONLINE_SCOPE)
+                .build()
+        } else {
+            LIVE_TOKEN_URL to FormBody.Builder()
+                .add("client_id", LIVE_CLIENT_ID)
+                .add("refresh_token", refreshToken)
+                .add("grant_type", "refresh_token")
+                .add("redirect_uri", LIVE_REDIRECT_URI)
+                .add("scope", LIVE_SCOPE)
+                .build()
+        }
+
+        val request = Request.Builder().url(url).post(form).build()
+        httpClient.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            val parsed = json.decodeFromString<MicrosoftTokenResponse>(body)
+            if (!response.isSuccessful || parsed.accessToken.isBlank()) {
+                throw AuthFlowException(
+                    parsed.errorDescription ?: "Failed to refresh Microsoft session (HTTP ${response.code}). Please sign in again."
+                )
+            }
+            MicrosoftAuthTokens(
+                accessToken = parsed.accessToken,
+                refreshToken = parsed.refreshToken.ifBlank { refreshToken },
+                expiresInSeconds = parsed.expiresInSeconds,
+                isMicrosoftOnlineToken = isMicrosoftOnlineToken
+            )
         }
     }
 }

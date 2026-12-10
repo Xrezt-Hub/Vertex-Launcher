@@ -12,7 +12,12 @@ android {
 
     defaultConfig {
         minSdk = 26
-        consumerProguardFiles("consumer-rules.pro")
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        val msClientId = (project.findProperty("VERTEX_MS_CLIENT_ID") as? String)
+            ?.takeIf { it.isNotBlank() }
+            ?: "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"
+        buildConfigField("String", "MS_AZURE_CLIENT_ID", "\"$msClientId\"")
     }
 
     compileOptions {
@@ -26,7 +31,7 @@ android {
 }
 
 dependencies {
-    api(project(":core"))
+    implementation(project(":core"))
     implementation(libs.androidx.security.crypto)
     implementation(libs.androidx.browser)
 
